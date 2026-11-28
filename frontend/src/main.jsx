@@ -5,32 +5,35 @@ import {
   LayoutGrid, List, Pencil, Plus, Search, SlidersHorizontal, Trash2, Wallet,
 } from 'lucide-react';
 import TransactionDialog from './TransactionDialog';
-import { cashFlow, cents, dateLabel, money, request, today, totals } from './transactions';
+import {
+  amountScale, amountUnits, cashFlow, currencyLabel, currencyOf, dateLabel, defaultCurrency,
+  loadCurrencies, money, request, today, totals,
+} from './transactions';
 import './style.css';
 
-const emptyFilters = { search: '', type: '', category: '', from: '', to: '' };
+const emptyFilters = { search: '', type: '', category: '', currency: '', from: '', to: '' };
 const pageSize = 8;
 const axisFormatter = new Intl.NumberFormat('en-LK', { notation: 'compact', maximumFractionDigits: 1 });
 const pageDate = new Intl.DateTimeFormat('en-LK', { day: 'numeric', month: 'long', year: 'numeric' });
 
-function CashFlow({ rows }) {
+function CashFlow({ rows, currency, format }) {
   const months = cashFlow(rows);
-  const biggest = Math.max(...months.flatMap(({ income, expenses }) => [income, expenses]), 100);
+  const biggest = Math.max(...months.flatMap(({ income, expenses }) => [income, expenses]), 1);
   const magnitude = 10 ** Math.floor(Math.log10(biggest));
   const ceiling = Math.ceil(biggest / magnitude) * magnitude;
 
   return (
     <section className="panel chart-panel" aria-labelledby="cash-flow">
       <div className="section-heading">
-        <div><h2 id="cash-flow">Cash flow</h2><p>Income and expenses over the last six months</p></div>
+        <div><h2 id="cash-flow">Cash flow</h2><p>Income and expenses over the last six months in {currency}</p></div>
         <div className="legend"><span><i />Income</span><span><i />Expenses</span></div>
       </div>
       <div className="chart" aria-hidden="true">
-        <div className="axis">{[1, .75, .5, .25, 0].map((fraction) => <span key={fraction}>{axisFormatter.format(ceiling * fraction / 100)}</span>)}</div>
+        <div className="axis">{[1, .75, .5, .25, 0].map((fraction) => <span key={fraction}>{axisFormatter.format(ceiling * fraction / amountScale)}</span>)}</div>
         <div className="chart-main">
           <div className="plot">
             {months.map((month) => (
-              <div className="bar-group" key={month.key} title={`${month.label}: ${money(month.income)} income, ${money(month.expenses)} expenses`}>
+              <div className="bar-group" key={month.key} title={`${month.label}: ${format(month.income)} income, ${format(month.expenses)} expenses`}>
                 <i style={{ height: `${month.income / ceiling * 100}%` }} />
                 <i style={{ height: `${month.expenses / ceiling * 100}%` }} />
               </div>
@@ -39,14 +42,14 @@ function CashFlow({ rows }) {
           <div className="month-labels">{months.map(({ key, label }) => <span key={key}>{label}</span>)}</div>
         </div>
       </div>
-      <ul className="sr-only" aria-label="Monthly cash flow in rupees">
-        {months.map(({ key, label, income, expenses }) => <li key={key}>{label}: {money(income)} income, {money(expenses)} expenses</li>)}
+      <ul className="sr-only" aria-label={`Monthly cash flow in ${currency}`}>
+        {months.map(({ key, label, income, expenses }) => <li key={key}>{label}: {format(income)} income, {format(expenses)} expenses</li>)}
       </ul>
     </section>
   );
 }
 
-function TransactionTable({ rows, filters, updateFilters, categories, openDialog, view, navigate }) {
+function TransactionTable({ rows, filters, updateFilters, categories, usedCurrencies, digits, openDialog, view, navigate }) {
   const [page, setPage] = useState(1);
   const [showDates, setShowDates] = useState(false);
   const search = filters.search.trim().toLowerCase();
@@ -54,6 +57,7 @@ function TransactionTable({ rows, filters, updateFilters, categories, openDialog
   const filtered = rows.filter((row) =>
     (!search || [row.title, row.category, row.description].some((field) => field?.toLowerCase().includes(search))) &&
     (!filters.type || row.type === filters.type) &&
+    (!filters.currency || currencyOf(row) === filters.currency) &&
     (!filters.category || row.category.toLowerCase() === filters.category.toLowerCase()) &&
     (!filters.from || row.date >= filters.from) &&
     (!filters.to || row.date <= filters.to));
@@ -93,6 +97,10 @@ function TransactionTable({ rows, filters, updateFilters, categories, openDialog
               <option value="">All categories</option>
               {categories.map((category) => <option key={category}>{category}</option>)}
             </select>
+            <select aria-label="Filter by currency" value={filters.currency} onChange={(event) => change('currency', event.target.value)}>
+              <option value="">All currencies</option>
+              {usedCurrencies.map((code) => <option key={code}>{code}</option>)}
+            </select>
             <button className="button secondary" aria-expanded={showDates} aria-controls={showDates ? 'date-filters' : undefined} onClick={() => setShowDates(!showDates)}><SlidersHorizontal size={16} /> Date range</button>
             {Object.values(filters).some(Boolean) && <button className="button subtle" onClick={clear}>Clear filters</button>}
           </div>
@@ -108,6 +116,7 @@ function TransactionTable({ rows, filters, updateFilters, categories, openDialog
           <table>
             <thead><tr><th scope="col">Transaction</th><th scope="col">Category</th><th scope="col">Date</th><th scope="col" className="amount">Amount</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>{visible.map((row) => {
+              const currency = currencyOf(row);
               const income = row.type === 'INCOME';
               const Direction = income ? ArrowDownLeft : ArrowUpRight;
               return (
@@ -115,7 +124,7 @@ function TransactionTable({ rows, filters, updateFilters, categories, openDialog
                   <td><div className="row-title"><span className={`row-icon ${income ? 'income' : 'expense'}`}><Direction size={17} aria-hidden="true" /></span><div><strong>{row.title}</strong>{row.description && <small>{row.description}</small>}</div></div></td>
                   <td className="category-cell"><span className="category">{row.category}</span></td>
                   <td className="date">{dateLabel(row.date)}</td>
-                  <td className={`amount ${income ? 'positive' : ''}`}>{money(cents(row.amount) * (income ? 1 : -1))}</td>
+                  <td className={`amount ${income ? 'positive' : ''}`}>{money(amountUnits(row.amount) * (income ? 1 : -1), currency, digits[currency])}</td>
                   <td><div className="row-actions">
                     <button className="icon-button" title="Edit transaction" aria-label={`Edit ${row.title}`} onClick={() => openDialog({ mode: 'edit', row })}><Pencil size={16} /></button>
                     <button className="icon-button delete" title="Delete transaction" aria-label={`Delete ${row.title}`} onClick={() => openDialog({ mode: 'delete', row })}><Trash2 size={16} /></button>
@@ -142,6 +151,8 @@ const currentView = () => window.location.hash === '#transactions' ? 'transactio
 function App() {
   const [view, setView] = useState(currentView);
   const [rows, setRows] = useState([]);
+  const [digits, setDigits] = useState({});
+  const [summaryCurrency, setSummaryCurrency] = useState(null);
   const [filters, setFilters] = useState(emptyFilters);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -157,18 +168,33 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    request({ signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) })
-      .then((data) => {
-        if (!Array.isArray(data)) throw new Error('Unexpected response');
-        if (!controller.signal.aborted) setRows(data);
+    const { signal } = controller;
+    const timeout = setTimeout(() => {
+      setLoadError('The Spendfolio server took too long to respond. Check your connection and try again.');
+      setLoading(false);
+      controller.abort();
+    }, 15000);
+    Promise.all([request({ signal }), loadCurrencies(signal)])
+      .then(([data, currencies]) => {
+        if (!Array.isArray(data) || !Number.isInteger(currencies[defaultCurrency])) {
+          throw new Error('Unexpected response');
+        }
+        if (!controller.signal.aborted) {
+          setRows(data);
+          setDigits(currencies);
+        }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setLoadError('We couldn’t load your transactions. Check that the server is running and try again.');
+        if (!controller.signal.aborted) setLoadError('We couldn’t load your transactions. Check your connection and try again.');
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        clearTimeout(timeout);
+        if (!signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
   }, [attempt]);
 
   function navigate(next) {
@@ -187,6 +213,9 @@ function App() {
     });
     setRows((previous) => deleting ? previous.filter((row) => row.id !== id) :
       id == null ? [...previous, saved] : previous.map((row) => row.id === id ? saved : row));
+    if (!deleting && (id == null || currencyOf(dialog?.row) !== currencyOf(saved))) {
+      setSummaryCurrency(currencyOf(saved));
+    }
     setDialog(null);
     setStatus(deleting ? 'Transaction deleted.' : id == null ? 'Transaction added.' : 'Transaction updated.');
   }
@@ -194,7 +223,14 @@ function App() {
   const ordered = [...rows].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   const categories = [...new Map(rows.map(({ category }) => [category.toLowerCase(), category])).values()].sort((a, b) => a.localeCompare(b));
   const overview = view === 'overview';
-  const summary = totals(rows);
+  const usedCurrencies = [...new Set(rows.map(currencyOf))].sort();
+  const overviewCurrencies = Object.keys(digits).sort();
+  const activeCurrency = summaryCurrency
+    ?? (usedCurrencies.includes(defaultCurrency) ? defaultCurrency : usedCurrencies[0])
+    ?? defaultCurrency;
+  const currencyRows = rows.filter((row) => currencyOf(row) === activeCurrency);
+  const summary = totals(currencyRows);
+  const format = (units) => money(units, activeCurrency, digits[activeCurrency]);
 
   return (
     <div className="shell">
@@ -203,7 +239,7 @@ function App() {
         document.getElementById('main').focus();
       }}>Skip to main content</a>
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark"><Wallet size={23} strokeWidth={2.2} /></span><span>Rupee<span>Flow</span></span></div>
+        <div className="brand"><span className="brand-mark"><Wallet size={23} strokeWidth={2.2} /></span><span>Spend<span>folio</span></span></div>
         <nav aria-label="Main navigation">
           <a href="#overview" aria-current={overview ? 'page' : undefined} onClick={(event) => { event.preventDefault(); navigate('overview'); }}><LayoutGrid size={19} /> Overview</a>
           <a href="#transactions" aria-current={!overview ? 'page' : undefined} onClick={(event) => { event.preventDefault(); navigate('transactions'); }}><List size={20} /> Transactions</a>
@@ -223,7 +259,14 @@ function App() {
           : loadError ? <div className="panel state"><CircleAlert size={24} /><p role="alert">{loadError}</p><button className="button secondary" onClick={() => { setLoadError(''); setLoading(true); setAttempt(attempt + 1); }}>Try again</button></div>
           : <>
             {overview && <>
-              <section className="summary" aria-label="All-time totals">
+              <div className="overview-currency">
+                <label>Dashboard currency
+                  <select value={activeCurrency} onChange={(event) => setSummaryCurrency(event.target.value)}>
+                    {overviewCurrencies.map((code) => <option key={code} value={code}>{currencyLabel(code)}</option>)}
+                  </select>
+                </label>
+              </div>
+              <section className="summary" aria-label={`All-time totals in ${activeCurrency}`}>
                 {[
                   ['Total balance', summary.balance, Wallet, 'balance-card'],
                   ['Total income', summary.income, ArrowDownLeft, 'income-card'],
@@ -231,17 +274,17 @@ function App() {
                 ].map(([label, value, Icon, style]) => (
                   <article className={`summary-card ${style}`} key={label}>
                     <div className="summary-label"><span>{label}</span><span className="summary-icon"><Icon size={20} aria-hidden="true" /></span></div>
-                    <strong>{money(value)}</strong><span className="summary-period">All time</span>
+                    <strong>{format(value)}</strong><span className="summary-period">All time</span>
                   </article>
                 ))}
               </section>
-              <CashFlow rows={ordered} />
+              <CashFlow rows={currencyRows} currency={activeCurrency} format={format} />
             </>}
             <TransactionTable key={view} rows={ordered} filters={overview ? emptyFilters : filters} updateFilters={setFilters}
-              categories={categories} openDialog={(next) => { setStatus(''); setDialog(next); }} view={view} navigate={navigate} />
+              categories={categories} usedCurrencies={usedCurrencies} digits={digits} openDialog={(next) => { setStatus(''); setDialog(next); }} view={view} navigate={navigate} />
           </>}
       </main>
-      {dialog && <TransactionDialog dialog={dialog} categories={categories} onClose={() => setDialog(null)} onSave={save} />}
+      {dialog && <TransactionDialog dialog={dialog} categories={categories} currencies={digits} initialCurrency={activeCurrency} onClose={() => setDialog(null)} onSave={save} />}
     </div>
   );
 }

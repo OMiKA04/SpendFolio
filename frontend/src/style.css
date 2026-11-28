@@ -162,3 +162,20 @@ dialog::backdrop { background: #121a32a0; }
   td.date { grid-area: 3 / 1; padding-left: 43px; font-size: .8125rem; }
   tbody td:last-child { grid-area: 2 / 2 / span 2; align-self: end; }
 }
+
+.overview-currency { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.overview-currency label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
+.overview-currency select { max-width: min(100%, 240px); color: #19233b; }
+
+@media (max-width: 760px) {
+  .sidebar {
+    padding-top: calc(13px + env(safe-area-inset-top));
+    padding-left: max(16px, env(safe-area-inset-left));
+    padding-right: max(16px, env(safe-area-inset-right));
+  }
+  main {
+    padding-left: max(15px, env(safe-area-inset-left));
+    padding-right: max(15px, env(safe-area-inset-right));
+    padding-bottom: calc(35px + env(safe-area-inset-bottom));
+  }
+}

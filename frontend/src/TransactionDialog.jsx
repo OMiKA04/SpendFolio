@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { today } from './transactions';
+import { currencyLabel, currencyOf, today } from './transactions';
 
-export default function TransactionDialog({ dialog, categories, onClose, onSave }) {
+export default function TransactionDialog({ dialog, categories, currencies, initialCurrency, onClose, onSave }) {
   const ref = useRef(null);
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const row = dialog.row;
+  const [currency, setCurrency] = useState(row ? currencyOf(row) : initialCurrency);
+  const decimalPlaces = currencies[currency];
+  const step = (10 ** -decimalPlaces).toFixed(decimalPlaces);
+  const max = decimalPlaces ? `9999999999.${'9'.repeat(decimalPlaces)}` : '9999999999';
   const deleting = dialog.mode === 'delete';
   const heading = deleting ? 'Delete transaction?' : row ? 'Edit transaction' : 'New transaction';
 
@@ -30,7 +34,7 @@ export default function TransactionDialog({ dialog, categories, onClose, onSave 
       ...fields,
       title: fields.title.trim(),
       category: fields.category.trim(),
-      amount: Number(fields.amount),
+      amount: fields.amount,
       description: fields.description.trim(),
     };
     saving.current = true;
@@ -58,7 +62,10 @@ export default function TransactionDialog({ dialog, categories, onClose, onSave 
         {deleting ? <p className="delete-copy">Remove <strong>{row.title}</strong> from your transaction history? This action is permanent.</p> :
           <div className="form-grid">
             <label className="full">Name<input name="title" defaultValue={row?.title} required maxLength={255} placeholder="e.g. Weekly groceries" /></label>
-            <label>Amount (Rs.)<input name="amount" type="number" inputMode="decimal" min="0.01" max="9999999999.99" step="0.01" defaultValue={row?.amount} required /></label>
+            <label>Currency<select name="currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
+              {Object.keys(currencies).sort().map((code) => <option key={code} value={code}>{currencyLabel(code)}</option>)}
+            </select></label>
+            <label>Amount<input name="amount" type="number" inputMode="decimal" min={step} max={max} step={step} defaultValue={row?.amount} required /></label>
             <label>Type<select name="type" defaultValue={row?.type ?? 'EXPENSE'}><option value="EXPENSE">Expense</option><option value="INCOME">Income</option></select></label>
             <label>Category<input name="category" list="saved-categories" defaultValue={row?.category} required maxLength={255} placeholder="e.g. Groceries" /></label>
             <datalist id="saved-categories">{categories.map((category) => <option value={category} key={category} />)}</datalist>

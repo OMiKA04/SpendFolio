@@ -9,14 +9,27 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import com.expensetracker.expense_tracker.entity.TransactionType;
 import java.math.BigDecimal;
-import com.expensetracker.expense_tracker.entity.TransactionType;
-import java.util.Map;
-
+import java.util.Currency;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 @RestController
 @RequestMapping("/api/transactions")
 public class TransactionController {
+
+    private static final String DEFAULT_CURRENCY = "LKR";
+    private static final Map<String, Integer> CURRENCIES = new TreeMap<>();
+
+    static {
+        for (Currency currency : Currency.getAvailableCurrencies()) {
+            String code = currency.getCurrencyCode();
+            if (!code.equals("XXX") && !code.equals("XTS")) {
+                int digits = currency.getDefaultFractionDigits();
+                CURRENCIES.put(code, digits < 0 ? 4 : digits);
+            }
+        }
+    }
 
     private final TransactionRepository transactionRepository;
 
@@ -26,9 +39,17 @@ public class TransactionController {
 
     @PostMapping
     public Transaction addTransaction(@Valid @RequestBody Transaction transaction) {
+        String currency = transaction.getCurrency() == null ? DEFAULT_CURRENCY : transaction.getCurrency();
+        validateAmount(transaction.getAmount(), currency);
+        transaction.setCurrency(currency);
         return transactionRepository.save(transaction);
     }
 
+
+    @GetMapping("/currencies")
+    public Map<String, Integer> getCurrencies() {
+        return CURRENCIES;
+    }
 
     @GetMapping
     public List<Transaction> getAllTransactions(
@@ -55,6 +76,11 @@ public class TransactionController {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Transaction not found"));
 
+        String currency = updatedTransaction.getCurrency() == null
+                ? transaction.getCurrency() : updatedTransaction.getCurrency();
+        validateAmount(updatedTransaction.getAmount(), currency);
+
+        transaction.setCurrency(currency);
         transaction.setTitle(updatedTransaction.getTitle());
         transaction.setAmount(updatedTransaction.getAmount());
         transaction.setType(updatedTransaction.getType());
@@ -78,7 +104,9 @@ public class TransactionController {
     }
 
     @GetMapping("/summary")
-    public Map<String, BigDecimal> getSummary() {
+    public Map<String, BigDecimal> getSummary(
+            @RequestParam(defaultValue = DEFAULT_CURRENCY) String currency) {
+        fractionDigits(currency);
 
         List<Transaction> transactions = transactionRepository.findAll();
 
@@ -86,6 +114,7 @@ public class TransactionController {
         BigDecimal totalExpenses = BigDecimal.ZERO;
 
         for (Transaction transaction : transactions) {
+            if (!currency.equals(transaction.getCurrency())) continue;
 
             if (transaction.getType() == TransactionType.INCOME) {
                 totalIncome = totalIncome.add(transaction.getAmount());
@@ -105,5 +134,17 @@ public class TransactionController {
         );
     }
 
+    private static int fractionDigits(String currency) {
+        Integer digits = CURRENCIES.get(currency);
+        if (digits == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported currency");
+        }
+        return digits;
+    }
 
+    private static void validateAmount(BigDecimal amount, String currency) {
+        if (amount.stripTrailingZeros().scale() > fractionDigits(currency)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount has too many decimal places for " + currency);
+        }
+    }
 }

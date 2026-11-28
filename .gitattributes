@@ -1,2 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+/frontend/android/gradlew text eol=lf
+/frontend/android/gradlew.bat text eol=crlf

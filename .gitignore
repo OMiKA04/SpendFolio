@@ -36,3 +36,5 @@ build/
 /frontend/node_modules/
 /frontend/dist/
 /.pnpm-store/
+/frontend/dist-mobile/
+/frontend/.env*.local

@@ -1,7 +1,8 @@
 package com.expensetracker.expense_tracker.entity;
 
 import jakarta.persistence.*;
-import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 
@@ -21,9 +22,13 @@ public class Transaction {
     private String title;
 
     @NotNull
-    @DecimalMin(value = "0.01")
-    @Column(nullable = false, precision = 12, scale = 2)
+    @Positive
+    @Digits(integer = 10, fraction = 4)
+    @Column(nullable = false, precision = 14, scale = 4)
     private BigDecimal amount;
+
+    @Column(nullable = false, length = 3, columnDefinition = "varchar(3) default 'LKR'")
+    private String currency;
 
     @NotNull
     @Enumerated(EnumType.STRING)
@@ -65,6 +70,14 @@ public class Transaction {
 
     public void setAmount(BigDecimal amount) {
         this.amount = amount;
+    }
+
+    public String getCurrency() {
+        return currency;
+    }
+
+    public void setCurrency(String currency) {
+        this.currency = currency;
     }
 
     public TransactionType getType() {

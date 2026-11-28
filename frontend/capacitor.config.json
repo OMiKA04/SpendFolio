@@ -1,0 +1,8 @@
+{
+  "appId": "com.omika04.spendfolio",
+  "appName": "Spendfolio",
+  "webDir": "dist-mobile",
+  "ios": {
+    "preferredContentMode": "mobile"
+  }
+}
