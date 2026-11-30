@@ -1,35 +1,26 @@
-
 package com.expensetracker.expense_tracker.controller;
 
 import com.expensetracker.expense_tracker.entity.Transaction;
+import com.expensetracker.expense_tracker.entity.TransactionType;
 import com.expensetracker.expense_tracker.repository.TransactionRepository;
+import com.expensetracker.expense_tracker.security.CurrentUser;
+import com.expensetracker.expense_tracker.support.Currencies;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import com.expensetracker.expense_tracker.entity.TransactionType;
+
 import java.math.BigDecimal;
-import java.util.Currency;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 
+/** Every endpoint works only on the signed-in user's own transactions. */
 @RestController
 @RequestMapping("/api/transactions")
 public class TransactionController {
 
-    private static final String DEFAULT_CURRENCY = "LKR";
-    private static final Map<String, Integer> CURRENCIES = new TreeMap<>();
-
-    static {
-        for (Currency currency : Currency.getAvailableCurrencies()) {
-            String code = currency.getCurrencyCode();
-            if (!code.equals("XXX") && !code.equals("XTS")) {
-                int digits = currency.getDefaultFractionDigits();
-                CURRENCIES.put(code, digits < 0 ? 4 : digits);
-            }
-        }
-    }
+    private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "date").and(Sort.by(Sort.Direction.DESC, "id"));
 
     private final TransactionRepository transactionRepository;
 
@@ -39,18 +30,18 @@ public class TransactionController {
 
     @PostMapping
     public Transaction addTransaction(@Valid @RequestBody Transaction transaction) {
-        String currency = transaction.getCurrency() == null ? DEFAULT_CURRENCY : transaction.getCurrency();
-        validateAmount(transaction.getAmount(), currency);
+        String currency = transaction.getCurrency() == null ? Currencies.DEFAULT : transaction.getCurrency();
+        Currencies.validateAmount(transaction.getAmount(), currency);
         transaction.setCurrency(currency);
         // A client-supplied id would make save() overwrite that existing row.
         transaction.setId(null);
+        transaction.setUserId(CurrentUser.id());
         return transactionRepository.save(transaction);
     }
 
-
     @GetMapping("/currencies")
     public Map<String, Integer> getCurrencies() {
-        return CURRENCIES;
+        return Currencies.all();
     }
 
     @GetMapping
@@ -58,29 +49,29 @@ public class TransactionController {
             @RequestParam(required = false) TransactionType type,
             @RequestParam(required = false) String category) {
 
-        List<Transaction> transactions = transactionRepository.findAll();
-
-        return transactions.stream()
-                .filter(t -> type == null || t.getType() == type)
-                .filter(t -> category == null ||
-                        t.getCategory().equalsIgnoreCase(category))
-                .toList();
+        Long userId = CurrentUser.id();
+        if (type != null && category != null) {
+            return transactionRepository.findByUserIdAndTypeAndCategoryIgnoreCase(userId, type, category, NEWEST_FIRST);
+        }
+        if (type != null) {
+            return transactionRepository.findByUserIdAndType(userId, type, NEWEST_FIRST);
+        }
+        if (category != null) {
+            return transactionRepository.findByUserIdAndCategoryIgnoreCase(userId, category, NEWEST_FIRST);
+        }
+        return transactionRepository.findByUserId(userId, NEWEST_FIRST);
     }
-
-
 
     @PutMapping("/{id}")
     public Transaction updateTransaction(
             @PathVariable Long id,
             @Valid @RequestBody Transaction updatedTransaction) {
 
-        Transaction transaction = transactionRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Transaction not found"));
+        Transaction transaction = findOwned(id);
 
         String currency = updatedTransaction.getCurrency() == null
                 ? transaction.getCurrency() : updatedTransaction.getCurrency();
-        validateAmount(updatedTransaction.getAmount(), currency);
+        Currencies.validateAmount(updatedTransaction.getAmount(), currency);
 
         transaction.setCurrency(currency);
         transaction.setTitle(updatedTransaction.getTitle());
@@ -96,57 +87,32 @@ public class TransactionController {
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteTransaction(@PathVariable Long id) {
-
-        if (!transactionRepository.existsById(id)) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND, "Transaction not found");
-        }
-
-        transactionRepository.deleteById(id);
+        transactionRepository.delete(findOwned(id));
     }
 
     @GetMapping("/summary")
     public Map<String, BigDecimal> getSummary(
-            @RequestParam(defaultValue = DEFAULT_CURRENCY) String currency) {
-        fractionDigits(currency);
+            @RequestParam(defaultValue = Currencies.DEFAULT) String currency) {
+        Currencies.fractionDigits(currency);
 
-        List<Transaction> transactions = transactionRepository.findAll();
-
-        BigDecimal totalIncome = BigDecimal.ZERO;
-        BigDecimal totalExpenses = BigDecimal.ZERO;
-
-        for (Transaction transaction : transactions) {
-            if (!currency.equals(transaction.getCurrency())) continue;
-
-            if (transaction.getType() == TransactionType.INCOME) {
-                totalIncome = totalIncome.add(transaction.getAmount());
-            }
-
-            if (transaction.getType() == TransactionType.EXPENSE) {
-                totalExpenses = totalExpenses.add(transaction.getAmount());
-            }
-        }
-
-        BigDecimal balance = totalIncome.subtract(totalExpenses);
+        Long userId = CurrentUser.id();
+        BigDecimal totalIncome = orZero(transactionRepository.sumAmount(userId, currency, TransactionType.INCOME));
+        BigDecimal totalExpenses = orZero(transactionRepository.sumAmount(userId, currency, TransactionType.EXPENSE));
 
         return Map.of(
                 "totalIncome", totalIncome,
                 "totalExpenses", totalExpenses,
-                "balance", balance
+                "balance", totalIncome.subtract(totalExpenses)
         );
     }
 
-    private static int fractionDigits(String currency) {
-        Integer digits = CURRENCIES.get(currency);
-        if (digits == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported currency");
-        }
-        return digits;
+    /** Someone else's transaction looks exactly like one that does not exist. */
+    private Transaction findOwned(Long id) {
+        return transactionRepository.findByIdAndUserId(id, CurrentUser.id())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transaction not found"));
     }
 
-    private static void validateAmount(BigDecimal amount, String currency) {
-        if (amount.stripTrailingZeros().scale() > fractionDigits(currency)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Amount has too many decimal places for " + currency);
-        }
+    private static BigDecimal orZero(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 }

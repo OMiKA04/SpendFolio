@@ -1,5 +1,6 @@
 package com.expensetracker.expense_tracker.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Positive;
@@ -10,7 +11,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 @Entity
-@Table(name = "transactions")
+@Table(name = "transactions", indexes = @Index(name = "idx_transactions_user", columnList = "user_id"))
 public class Transaction {
 
     @Id
@@ -44,6 +45,12 @@ public class Transaction {
     private LocalDate date;
 
     private String description;
+
+    // Owner. Nullable so rows from before accounts existed can be claimed by the first account.
+    // Never read from or written to JSON: clients cannot pick an owner.
+    @JsonIgnore
+    @Column(name = "user_id")
+    private Long userId;
 
     public Transaction() {
     }
@@ -110,5 +117,13 @@ public class Transaction {
 
     public void setDescription(String description) {
         this.description = description;
+    }
+
+    public Long getUserId() {
+        return userId;
+    }
+
+    public void setUserId(Long userId) {
+        this.userId = userId;
     }
 }
