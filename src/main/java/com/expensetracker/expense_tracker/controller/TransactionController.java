@@ -42,6 +42,8 @@ public class TransactionController {
         String currency = transaction.getCurrency() == null ? DEFAULT_CURRENCY : transaction.getCurrency();
         validateAmount(transaction.getAmount(), currency);
         transaction.setCurrency(currency);
+        // A client-supplied id would make save() overwrite that existing row.
+        transaction.setId(null);
         return transactionRepository.save(transaction);
     }
 
