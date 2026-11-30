@@ -3,9 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import {
   ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, Download,
-  LayoutGrid, List, Pencil, Plus, Search, SlidersHorizontal, Trash2, Wallet,
+  LayoutGrid, List, LogOut, Pencil, Plus, Search, SlidersHorizontal, Trash2, Wallet,
 } from 'lucide-react';
+import AuthScreen from './AuthScreen';
+import BudgetDialog from './BudgetDialog';
 import TransactionDialog from './TransactionDialog';
+import { getToken, setUnauthorizedHandler } from './api.js';
+import { currentUser, signOut } from './auth.js';
+import { budgetProgress, loadBudgets, requestBudget } from './budgets.js';
 import {
   amountScale, amountUnits, cashFlow, categoryBreakdown, currencyLabel, currencyOf, dateLabel,
   defaultCurrency, downloadCsv, loadCurrencies, money, request, today, totals,
@@ -72,6 +77,42 @@ function CategoryBreakdown({ rows, currency, format }) {
           ))}
         </ul>
       ) : <p className="breakdown-empty">No {currency} expenses in this period.</p>}
+    </section>
+  );
+}
+
+function BudgetPanel({ items, currency, format, openDialog }) {
+  const percent = (ratio) => `${Math.round(ratio * 100)}%`;
+
+  return (
+    <section className="panel" aria-labelledby="budgets-heading">
+      <div className="section-heading">
+        <div><h2 id="budgets-heading">Budgets</h2><p>Your {currency} spending limits for this month</p></div>
+        <button className="button secondary" onClick={() => openDialog({ mode: 'add' })}><Plus size={16} aria-hidden="true" /> Add budget</button>
+      </div>
+      {items.length > 0 ? (
+        <ul className="budgets">
+          {items.map(({ budget, limit, spent, remaining, ratio, status }) => (
+            <li key={budget.id}>
+              <div className="budget-top">
+                <strong>{budget.category}</strong>
+                <span className={`budget-state ${status}`}>{status === 'over' ? `${format(spent - limit)} over budget` : `${format(remaining)} left`}</span>
+              </div>
+              <div className="budget-bar" role="progressbar" aria-label={`${budget.category} budget used`}
+                aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(ratio * 100))}>
+                <i className={status} style={{ width: `${Math.min(100, ratio * 100)}%` }} />
+              </div>
+              <div className="budget-bottom">
+                <span>{format(spent)} of {format(limit)} · {percent(ratio)}</span>
+                <div className="row-actions">
+                  <button className="icon-button" title="Edit budget" aria-label={`Edit ${budget.category} budget`} onClick={() => openDialog({ mode: 'edit', budget })}><Pencil size={16} /></button>
+                  <button className="icon-button delete" title="Delete budget" aria-label={`Delete ${budget.category} budget`} onClick={() => openDialog({ mode: 'delete', budget })}><Trash2 size={16} /></button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="breakdown-empty">No {currency} budgets yet. Set a monthly limit for a category such as Groceries and track it here.</p>}
     </section>
   );
 }
@@ -176,7 +217,7 @@ function TransactionTable({ rows, filters, updateFilters, categories, usedCurren
 
 const currentView = () => window.location.hash === '#transactions' ? 'transactions' : 'overview';
 
-function App() {
+function App({ username, onSignOut }) {
   const [view, setView] = useState(currentView);
   const [rows, setRows] = useState([]);
   const [digits, setDigits] = useState({});
@@ -186,6 +227,8 @@ function App() {
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState(null);
+  const [budgets, setBudgets] = useState([]);
+  const [budgetDialog, setBudgetDialog] = useState(null);
   const [status, setStatus] = useState('');
 
   useEffect(() => {
@@ -202,14 +245,15 @@ function App() {
       setLoading(false);
       controller.abort();
     }, 15000);
-    Promise.all([request({ signal }), loadCurrencies(signal)])
-      .then(([data, currencies]) => {
-        if (!Array.isArray(data) || !Number.isInteger(currencies[defaultCurrency])) {
+    Promise.all([request({ signal }), loadCurrencies(signal), loadBudgets(signal)])
+      .then(([data, currencies, savedBudgets]) => {
+        if (!Array.isArray(data) || !Array.isArray(savedBudgets) || !Number.isInteger(currencies[defaultCurrency])) {
           throw new Error('Unexpected response');
         }
         if (!controller.signal.aborted) {
           setRows(data);
           setDigits(currencies);
+          setBudgets(savedBudgets);
         }
       })
       .catch(() => {
@@ -248,6 +292,20 @@ function App() {
     setStatus(deleting ? 'Transaction deleted.' : id == null ? 'Transaction added.' : 'Transaction updated.');
   }
 
+  async function saveBudget(id, data, deleting) {
+    const method = deleting ? 'DELETE' : id == null ? 'POST' : 'PUT';
+    const saved = await requestBudget({ method, id, data }).catch((error) => {
+      if (error instanceof TypeError || error.name === 'TimeoutError') {
+        throw new Error('The server did not respond. Refresh to check whether your change was saved.');
+      }
+      throw error;
+    });
+    setBudgets((previous) => deleting ? previous.filter((budget) => budget.id !== id) :
+      id == null ? [...previous, saved] : previous.map((budget) => budget.id === id ? saved : budget));
+    setBudgetDialog(null);
+    setStatus(deleting ? 'Budget deleted.' : id == null ? 'Budget added.' : 'Budget updated.');
+  }
+
   const ordered = [...rows].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   const categories = [...new Map(rows.map(({ category }) => [category.toLowerCase(), category])).values()].sort((a, b) => a.localeCompare(b));
   const overview = view === 'overview';
@@ -259,6 +317,7 @@ function App() {
   const currencyRows = rows.filter((row) => currencyOf(row) === activeCurrency);
   const summary = totals(currencyRows);
   const format = (units) => money(units, activeCurrency, digits[activeCurrency]);
+  const budgetItems = budgetProgress(budgets, rows, activeCurrency);
 
   return (
     <div className="shell">
@@ -272,6 +331,10 @@ function App() {
           <a href="#overview" aria-current={overview ? 'page' : undefined} onClick={(event) => { event.preventDefault(); navigate('overview'); }}><LayoutGrid size={19} /> Overview</a>
           <a href="#transactions" aria-current={!overview ? 'page' : undefined} onClick={(event) => { event.preventDefault(); navigate('transactions'); }}><List size={20} /> Transactions</a>
         </nav>
+        <div className="account">
+          <span className="account-name" title={username}>{username}</span>
+          <button className="account-signout" onClick={onSignOut}><LogOut size={17} aria-hidden="true" /> Sign out</button>
+        </div>
       </aside>
       <main id="main" tabIndex={-1}>
         <header className="page-header">
@@ -307,6 +370,8 @@ function App() {
                 ))}
               </section>
               <CashFlow rows={currencyRows} currency={activeCurrency} format={format} />
+              <BudgetPanel items={budgetItems} currency={activeCurrency} format={format}
+                openDialog={(next) => { setStatus(''); setBudgetDialog(next); }} />
               <CategoryBreakdown rows={currencyRows} currency={activeCurrency} format={format} />
             </>}
             <TransactionTable key={view} rows={ordered} filters={overview ? emptyFilters : filters} updateFilters={setFilters}
@@ -314,8 +379,41 @@ function App() {
           </>}
       </main>
       {dialog && <TransactionDialog dialog={dialog} categories={categories} currencies={digits} initialCurrency={activeCurrency} onClose={() => setDialog(null)} onSave={save} />}
+      {budgetDialog && <BudgetDialog dialog={budgetDialog} categories={categories} currency={activeCurrency} digits={digits} onClose={() => setBudgetDialog(null)} onSave={saveBudget} />}
     </div>
   );
 }
 
-createRoot(document.getElementById('root')).render(<App />);
+// Decides what to show: the sign-in screen, or the dashboard for the signed-in user.
+function Root() {
+  // 'checking' while a saved token is validated, 'error' if the server is unreachable.
+  const [session, setSession] = useState(() => Boolean(getToken()) ? 'checking' : 'out');
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setSession('out'));
+  }, []);
+
+  useEffect(() => {
+    if (session !== 'checking') return;
+    const controller = new AbortController();
+    currentUser(controller.signal)
+      .then((username) => { if (!controller.signal.aborted) setSession(username ? { username } : 'out'); })
+      .catch(() => { if (!controller.signal.aborted) setSession('error'); });
+    return () => controller.abort();
+  }, [session]);
+
+  if (session === 'out') return <AuthScreen onAuthenticated={(username) => setSession({ username })} />;
+  if (session === 'checking') return <main className="auth-page" id="main"><div className="panel state" role="status">Checking your session…</div></main>;
+  if (session === 'error') {
+    return (
+      <main className="auth-page" id="main">
+        <div className="panel state"><CircleAlert size={24} /><p role="alert">We couldn’t reach the Spendfolio server. Check your connection and try again.</p>
+          <button className="button secondary" onClick={() => setSession('checking')}>Try again</button></div>
+      </main>
+    );
+  }
+  // Keyed by user so nothing from one account can linger on screen after signing in as another.
+  return <App key={session.username} username={session.username} onSignOut={async () => { await signOut(); setSession('out'); }} />;
+}
+
+createRoot(document.getElementById('root')).render(<Root />);

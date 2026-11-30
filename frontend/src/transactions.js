@@ -1,32 +1,7 @@
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { apiResponse, errorMessage } from './api.js';
 
 const endpoint = '/api/transactions';
 
-async function apiResponse(path, { method = 'GET', data, signal } = {}) {
-  const headers = data ? { 'Content-Type': 'application/json' } : undefined;
-  if (!Capacitor.isNativePlatform()) {
-    const response = await fetch(path, {
-      method, signal: signal ?? AbortSignal.timeout(15000), headers,
-      body: data ? JSON.stringify(data) : undefined,
-    });
-    return { status: response.status, read: () => response.json() };
-  }
-
-  const origin = __SPENDFOLIO_MOBILE_API_ORIGIN__;
-  if (!origin) throw new Error('The Spendfolio server is missing from this app build.');
-  if (signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
-  let response;
-  try {
-    response = await CapacitorHttp.request({
-      url: origin + path, method, data, headers, responseType: 'json',
-      connectTimeout: 8000, readTimeout: 12000, disableRedirects: true,
-    });
-  } catch {
-    throw new Error('Could not reach the Spendfolio server. Check your connection and refresh before retrying a change.');
-  }
-  if (signal?.aborted) throw new DOMException('The request was aborted.', 'AbortError');
-  return { status: response.status, read: () => response.data };
-}
 export const defaultCurrency = 'LKR';
 export const amountScale = 10_000;
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' });
@@ -72,6 +47,7 @@ export async function request({ method = 'GET', id, data, signal } = {}) {
   });
   if (status < 200 || status >= 300) {
     if (status === 404 && id != null) throw new Error('This transaction no longer exists. Close this dialog and refresh.');
+    if (status === 400) throw new Error(await errorMessage(read, 'The server rejected these details.'));
     throw new Error(method === 'GET' ? 'Could not load transactions.' : 'Could not complete the request. Refresh to check whether it was saved.');
   }
   if (status !== 204) return read();
