@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Capacitor } from '@capacitor/core';
 import {
-  ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert,
+  ArrowDownLeft, ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, CircleAlert, Download,
   LayoutGrid, List, Pencil, Plus, Search, SlidersHorizontal, Trash2, Wallet,
 } from 'lucide-react';
 import TransactionDialog from './TransactionDialog';
 import {
-  amountScale, amountUnits, cashFlow, currencyLabel, currencyOf, dateLabel, defaultCurrency,
-  loadCurrencies, money, request, today, totals,
+  amountScale, amountUnits, cashFlow, categoryBreakdown, currencyLabel, currencyOf, dateLabel,
+  defaultCurrency, downloadCsv, loadCurrencies, money, request, today, totals,
 } from './transactions';
 import './style.css';
 
@@ -15,6 +16,8 @@ const emptyFilters = { search: '', type: '', category: '', currency: '', from: '
 const pageSize = 8;
 const axisFormatter = new Intl.NumberFormat('en-LK', { notation: 'compact', maximumFractionDigits: 1 });
 const pageDate = new Intl.DateTimeFormat('en-LK', { day: 'numeric', month: 'long', year: 'numeric' });
+// Blob downloads are not supported inside the native app webviews.
+const canExport = !Capacitor.isNativePlatform();
 
 function CashFlow({ rows, currency, format }) {
   const months = cashFlow(rows);
@@ -45,6 +48,30 @@ function CashFlow({ rows, currency, format }) {
       <ul className="sr-only" aria-label={`Monthly cash flow in ${currency}`}>
         {months.map(({ key, label, income, expenses }) => <li key={key}>{label}: {format(income)} income, {format(expenses)} expenses</li>)}
       </ul>
+    </section>
+  );
+}
+
+function CategoryBreakdown({ rows, currency, format }) {
+  const { total, items } = categoryBreakdown(rows);
+  const percent = (share) => share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`;
+
+  return (
+    <section className="panel" aria-labelledby="category-breakdown">
+      <div className="section-heading">
+        <div><h2 id="category-breakdown">Spending by category</h2><p>Where your {currency} expenses went over the last six months</p></div>
+        {total > 0 && <strong className="breakdown-total">{format(total)}</strong>}
+      </div>
+      {items.length > 0 ? (
+        <ul className="breakdown">
+          {items.map((item, index) => (
+            <li key={`${item.name}-${index}`}>
+              <div className="breakdown-label"><span>{item.name}</span><span>{format(item.units)} · {percent(item.share)}</span></div>
+              <div className="breakdown-bar" aria-hidden="true"><i style={{ width: `${item.share * 100}%` }} /></div>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="breakdown-empty">No {currency} expenses in this period.</p>}
     </section>
   );
 }
@@ -83,6 +110,7 @@ function TransactionTable({ rows, filters, updateFilters, categories, usedCurren
         <div><h2 id="transaction-heading">{overview ? 'Recent transactions' : 'All transactions'}</h2>
           <p>{overview ? 'Your latest income and expenses' : 'Search and manage your transaction history'}</p></div>
         {overview && <button className="button secondary" onClick={() => navigate('transactions')}>View all</button>}
+        {!overview && canExport && <button className="button secondary" disabled={filtered.length === 0} onClick={() => downloadCsv(filtered, digits)}><Download size={16} aria-hidden="true" /> Export CSV</button>}
       </div>
       {!overview && (
         <div className="filters">
@@ -279,6 +307,7 @@ function App() {
                 ))}
               </section>
               <CashFlow rows={currencyRows} currency={activeCurrency} format={format} />
+              <CategoryBreakdown rows={currencyRows} currency={activeCurrency} format={format} />
             </>}
             <TransactionTable key={view} rows={ordered} filters={overview ? emptyFilters : filters} updateFilters={setFilters}
               categories={categories} usedCurrencies={usedCurrencies} digits={digits} openDialog={(next) => { setStatus(''); setDialog(next); }} view={view} navigate={navigate} />

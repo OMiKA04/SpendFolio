@@ -105,3 +105,63 @@ export function cashFlow(rows) {
   }
   return months;
 }
+
+const monthKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+
+// Expense totals per category over the same six-month window as the cash flow chart.
+// Categories match case-insensitively, the largest `limit` are kept and the rest are
+// folded into "Other". Each entry carries its share of total spending (0-1).
+export function categoryBreakdown(rows, limit = 5, now = new Date()) {
+  const first = monthKey(new Date(now.getFullYear(), now.getMonth() - 5, 1));
+  const last = monthKey(now);
+  const groups = new Map();
+  let total = 0;
+  for (const row of rows) {
+    const month = row.date.slice(0, 7);
+    if (row.type !== 'EXPENSE' || month < first || month > last) continue;
+    const units = amountUnits(row.amount);
+    const key = row.category.trim().toLowerCase();
+    const group = groups.get(key) ?? { name: row.category.trim(), units: 0 };
+    group.units += units;
+    groups.set(key, group);
+    total += units;
+  }
+  const sorted = [...groups.values()].sort((a, b) => b.units - a.units || a.name.localeCompare(b.name));
+  const kept = sorted.slice(0, limit);
+  const rest = sorted.slice(limit).reduce((sum, group) => sum + group.units, 0);
+  if (rest > 0) kept.push({ name: 'Other', units: rest });
+  return { total, items: kept.map((item) => ({ ...item, share: total ? item.units / total : 0 })) };
+}
+
+// Spreadsheet apps run text that starts with these characters as a formula.
+const formulaStart = /^[=+\-@\t\r]/;
+
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (formulaStart.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+export function toCsv(rows, digits) {
+  const header = ['Date', 'Type', 'Title', 'Category', 'Currency', 'Amount', 'Notes'];
+  const lines = rows.map((row) => {
+    const currency = currencyOf(row);
+    const amount = (amountUnits(row.amount) / amountScale).toFixed(digits[currency] ?? 2);
+    return [row.date, row.type === 'INCOME' ? 'Income' : 'Expense', row.title, row.category, currency, amount, row.description ?? '']
+      .map(csvCell).join(',');
+  });
+  return [header.join(','), ...lines].join('\r\n') + '\r\n';
+}
+
+export function downloadCsv(rows, digits) {
+  // The leading BOM makes Excel read the file as UTF-8.
+  const blob = new Blob(['﻿', toCsv(rows, digits)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `spendfolio-transactions-${today()}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

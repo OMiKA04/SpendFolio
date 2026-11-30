@@ -179,3 +179,17 @@ dialog::backdrop { background: #121a32a0; }
     padding-bottom: calc(35px + env(safe-area-inset-bottom));
   }
 }
+
+.breakdown-total { font-size: 1.05rem; font-variant-numeric: tabular-nums; letter-spacing: -.03em; color: var(--expense); }
+.breakdown { list-style: none; margin: 0; padding: 0 21px 21px; display: grid; gap: 15px; }
+.breakdown-label { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; font-size: .9rem; font-weight: 650; }
+.breakdown-label span:last-child { color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.breakdown-bar { height: 9px; border-radius: 5px; background: #eef1f9; overflow: hidden; }
+.breakdown-bar i { display: block; height: 100%; min-width: 3px; border-radius: 5px; background: #4866df; }
+.breakdown-empty { padding: 0 21px 24px; color: var(--muted); }
+@media (max-width: 510px) {
+  .breakdown { padding: 0 14px 16px; }
+  .breakdown-empty { padding: 0 14px 18px; }
+  .breakdown-label { flex-direction: column; gap: 2px; }
+  .breakdown-label span:last-child { text-align: left; }
+}
