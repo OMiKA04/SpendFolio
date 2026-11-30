@@ -80,6 +80,10 @@ class SpendfolioApiTests {
                 + "\",\"type\":\"" + type + "\",\"category\":\"" + category + "\",\"date\":\"2026-11-01\"}";
     }
 
+    private static String budgetJson(String category, String limit, String currency) {
+        return "{\"category\":\"" + category + "\",\"currency\":\"" + currency + "\",\"monthlyLimit\":" + limit + "}";
+    }
+
     private long createTransaction(String token, String json) throws Exception {
         String body = mvc.perform(json(as(token, post("/api/transactions")), json))
                 .andExpect(status().isOk())
@@ -104,6 +108,7 @@ class SpendfolioApiTests {
     void apiRequiresSignIn() throws Exception {
         mvc.perform(get("/api/transactions")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/transactions/summary")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/budgets")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
         mvc.perform(as("not-a-real-token", get("/api/transactions"))).andExpect(status().isUnauthorized());
     }
@@ -228,5 +233,59 @@ class SpendfolioApiTests {
                         transactionJson("Ramen", "-5", "JPY", "EXPENSE", "Food")))
                 .andExpect(status().isBadRequest());
         createTransaction(token, transactionJson("Ramen", "1000", "JPY", "EXPENSE", "Food"));
+    }
+
+    // ---- budgets -------------------------------------------------------------------------
+
+    @Test
+    void budgetsCanBeCreatedChangedAndDeleted() throws Exception {
+        String token = signUp();
+
+        String body = mvc.perform(json(as(token, post("/api/budgets")), budgetJson("Groceries", "20000", "LKR")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.category").value("Groceries"))
+                .andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        // Same category in another currency is allowed; the same category and currency is not.
+        mvc.perform(json(as(token, post("/api/budgets")), budgetJson("Groceries", "50", "USD")))
+                .andExpect(status().isCreated());
+        mvc.perform(json(as(token, post("/api/budgets")), budgetJson("groceries", "1", "LKR")))
+                .andExpect(status().isConflict());
+
+        mvc.perform(json(as(token, put("/api/budgets/" + id)), budgetJson("Groceries", "25000.50", "LKR")))
+                .andExpect(status().isOk());
+        mvc.perform(as(token, get("/api/budgets")))
+                .andExpect(jsonPath("$.length()").value(2));
+
+        mvc.perform(as(token, delete("/api/budgets/" + id))).andExpect(status().isNoContent());
+        mvc.perform(as(token, get("/api/budgets")))
+                .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void budgetsArePrivateAndValidated() throws Exception {
+        String alice = signUp();
+        String bob = signUp();
+
+        String body = mvc.perform(json(as(alice, post("/api/budgets")), budgetJson("Rent", "65000", "LKR")))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        mvc.perform(as(bob, get("/api/budgets"))).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(json(as(bob, put("/api/budgets/" + id)), budgetJson("Rent", "1", "LKR")))
+                .andExpect(status().isNotFound());
+        mvc.perform(as(bob, delete("/api/budgets/" + id))).andExpect(status().isNotFound());
+        // Bob can make his own budget for the same category.
+        mvc.perform(json(as(bob, post("/api/budgets")), budgetJson("Rent", "1000", "LKR")))
+                .andExpect(status().isCreated());
+
+        mvc.perform(json(as(alice, post("/api/budgets")), budgetJson("Fun", "-5", "LKR")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(json(as(alice, post("/api/budgets")), budgetJson("Fun", "10", "NOPE")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(json(as(alice, post("/api/budgets")), budgetJson("  ", "10", "LKR")))
+                .andExpect(status().isBadRequest());
     }
 }
