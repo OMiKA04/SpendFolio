@@ -105,8 +105,8 @@ function TransactionTable({ rows, filters, updateFilters, categories, usedCurren
             {Object.values(filters).some(Boolean) && <button className="button subtle" onClick={clear}>Clear filters</button>}
           </div>
           {showDates && <div className="date-filters" id="date-filters">
-            <label>Start date<input type="date" value={filters.from} onInput={(event) => change('from', event.target.value)} /></label>
-            <label>End date<input type="date" value={filters.to} onInput={(event) => change('to', event.target.value)} /></label>
+            <label>Start date<input type="date" value={filters.from} onChange={(event) => change('from', event.target.value)} /></label>
+            <label>End date<input type="date" value={filters.to} onChange={(event) => change('to', event.target.value)} /></label>
           </div>}
           {invalidDates && <p className="form-error" role="alert">End date must be on or after the start date.</p>}
         </div>

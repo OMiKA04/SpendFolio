@@ -8,11 +8,19 @@ API clients can fetch supported currency codes and their decimal precision from 
 
 ## Run locally
 
-Use JDK 27, MySQL, Node.js 22.12 or newer, and pnpm. Create a MySQL database named `expense_tracker` and set `DB_USERNAME` and `DB_PASSWORD` for a database user that can manage its tables. For a different database URL, set `SPRING_DATASOURCE_URL`.
+Use JDK 27, MySQL, Node.js 22.12 or newer, and pnpm. If `java` is not on your `PATH` (for example, when using an IDE-managed JDK), set `JAVA_HOME` to your JDK 27 installation first.
+
+Create a MySQL database named `expense_tracker` and provide credentials for a user that can manage its tables (`DB_USERNAME` defaults to `root` and `DB_PASSWORD` defaults to empty, so export `DB_PASSWORD` if your MySQL server requires a password; set `SPRING_DATASOURCE_URL` for a different database URL):
+
+```sh
+mysql -u root -p -e "CREATE DATABASE IF NOT EXISTS expense_tracker;"
+```
 
 From the repository root:
 
 ```sh
+export DB_USERNAME=root
+export DB_PASSWORD="your-mysql-password"
 ./mvnw spring-boot:run
 ```
 
@@ -24,9 +32,11 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the URL printed by Vite. It proxies `/api` to Spring Boot at port 8080. Set `SPENDFOLIO_API_TARGET` before starting Vite if your backend listens elsewhere.
+Open the URL printed by Vite. It proxies `/api` to Spring Boot at port 8080 (the backend must be running for the dashboard to load transactions). Set `SPENDFOLIO_API_TARGET` before starting Vite if your backend listens elsewhere.
 
 ## Build and run the bundled application
+
+Build the frontend first so Maven copies `frontend/dist` into `static/` for same-origin serving at `http://localhost:8080`:
 
 ```sh
 pnpm --dir frontend install --frozen-lockfile
@@ -35,7 +45,7 @@ pnpm --dir frontend build
 java -jar target/expense-tracker-0.0.1-SNAPSHOT.jar
 ```
 
-Open `http://localhost:8080`. The packaged application serves the dashboard and API from the same origin. The Maven test phase starts the Spring context and requires the configured MySQL database.
+Open `http://localhost:8080`. The packaged application serves the dashboard and API from the same origin. The Maven test phase (`./mvnw test` / `./mvnw clean package`) starts the Spring context and requires the configured MySQL database and credentials (`DB_USERNAME` / `DB_PASSWORD`) to be running and reachable.
 
 The existing API serves a single shared ledger. Run it behind access controls for private use. A public, multi-user deployment requires authentication and per-user data isolation.
 
